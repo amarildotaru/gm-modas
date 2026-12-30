@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GM MODAS - Loja Online</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101010;color:#fff;font-family:Arial,sans-serif}
+header{background:#191919;padding:25px;text-align:center;border-bottom:3px solid #f58220}
+header h1{color:#f58220;margin:0;font-size:32px}
+header p{color:#ddd}
+main{max-width:1100px;margin:auto;padding:18px}
+h2{color:#f58220}
+input,select,textarea,button{width:100%;padding:12px;margin:7px 0;border-radius:7px;font-size:15px}
+input,select,textarea{background:#222;color:white;border:1px solid #555}
+button{background:#f58220;color:#111;font-weight:bold;border:0;cursor:pointer}
+button.sec{background:#444;color:white}
+button.danger{background:#a22;color:white}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:15px}
+.card{background:#202020;border:1px solid #333;border-radius:10px;padding:13px}
+.card img{width:100%;height:190px;object-fit:cover;border-radius:7px}
+.price{font-size:21px;color:#f58220;font-weight:bold}
+small{color:#bbb}
+section{margin:25px 0}
+.hidden{display:none}
+hr{border-color:#333;margin:20px 0}
+</style>
+</head>
+<body>
+<header>
+<h1>GM MODAS</h1>
+<p>Moda, esporte e qualidade para você!</p>
+</header>
+<main>
+<section>
+<h2>Nossos produtos</h2>
+<input id="busca" placeholder="Buscar produto..." oninput="renderizar()">
+<select id="filtro" onchange="renderizar()">
+<option value="">Todas as categorias</option>
+<option>Roupas</option>
+<option>Calçados</option>
+<option>Chuteiras</option>
+<option>Artigos esportivos</option>
+<option>Acessórios</option>
+<option>Outros</option>
+</select>
+<div id="produtos" class="grid">Carregando produtos...</div>
+</section>
+<hr>
+<section id="areaReserva" class="hidden">
+<h2>Reservar produto</h2>
+<p id="produtoEscolhido"></p>
+<input id="cliente" placeholder="Seu nome completo">
+<input id="whatsapp" placeholder="Seu WhatsApp">
+<input id="tamanho" placeholder="Tamanho ou numeração">
+<label>Data desejada para retirada</label>
+<input id="data" type="date">
+<label>Horário preferido</label>
+<input id="horario" type="time">
+<textarea id="observacao" placeholder="Observações"></textarea>
+<button onclick="reservar()">Confirmar reserva</button>
+<button class="sec" onclick="fecharReserva()">Cancelar</button>
+</section>
+<hr>
+<section>
+<h2>Área administrativa</h2>
+<div id="loginArea">
+<input id="email" type="email" placeholder="E-mail do administrador">
+<input id="senha" type="password" placeholder="Senha">
+<button onclick="entrar()">Entrar no painel</button>
+</div>
+<div id="painel" class="hidden">
+<p>Administrador conectado.</p>
+<button class="sec" onclick="sair()">Sair do painel</button>
+<h2>Cadastrar produto</h2>
+<input id="nome" placeholder="Nome do produto">
+<select id="categoria">
+<option>Roupas</option>
+<option>Calçados</option>
+<option>Chuteiras</option>
+<option>Artigos esportivos</option>
+<option>Acessórios</option>
+<option>Outros</option>
+</select>
+<input id="preco" type="number" step="0.01" placeholder="Preço">
+<input id="estoque" type="number" placeholder="Quantidade em estoque">
+<input id="tamanhos" placeholder="Tamanhos ou numerações">
+<label>Foto do produto</label>
+<input id="foto" type="file" accept="image/*">
+<button onclick="cadastrarProduto()">Salvar produto</button>
+<hr>
+<h2>Reservas recebidas</h2>
+<div id="reservas"></div>
+</div>
+</section>
+</main>
+<script>
+const SUPABASE_URL = "https://peuefqiprwpzayffqqhf.supabase.co";
+const SUPABASE_KEY = "sb_publishable_NW09JluqmdND8G-cUTKVzA_ln_-qdhm";
+
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let listaProdutos = [];
+let produtoAtual = null;
+let administrador = false;
+
+function escapar(valor){
+  return String(valor ?? "").replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  }[c]));
+}
+
+async function carregarProdutos(){
+  const area = document.getElementById("produtos");
+  area.innerHTML = "Carregando produtos...";
+
+  const {data,error} = await db.from("produtos")
+    .select("*")
+    .eq("ativo",true)
+    .order("criado_em",{ascending:false});
+
+  if(error){
+    area.innerHTML = "Erro ao carregar produtos. Verifique as permissões.";
+    console.error(error);
+    return;
+  }
+
+  listaProdutos = data || [];
+  renderizar();
+}
+
+function renderizar(){
+  const busca = (document.getElementById("busca").value || "").toLowerCase();
+  const categoria = document.getElementById("filtro").value;
+  const area = document.getElementById("produtos");
+
+  const filtrados = listaProdutos.filter(p =>
+    (p.nome || "").toLowerCase().includes(busca) &&
+    (!categoria || p.categoria === categoria)
+  );
+
+  if(!filtrados.length){
+    area.innerHTML = "<p>Nenhum produto encontrado.</p>";
+    return;
+  }
+
+  area.innerHTML = filtrados.map(p => `
+    <div class="card">
+      ${p.foto_url ? `<img src="${escapar(p.foto_url)}" alt="">` : ""}
+      <h3>${escapar(p.nome)}</h3>
+      <small>${escapar(p.categoria || "")}</small>
+      <p class="price">R$ ${Number(p.preco || 0).toFixed(2).replace(".",",")}</p>
+      <small>Estoque: ${Number(p.estoque || 0)}</small>
+      <p><small>${escapar(p.tamanhos || "")}</small></p>
+      <button onclick="abrirReserva('${p.id}')">Reservar</button>
+      ${administrador ? `<button class="danger" onclick="desativarProduto('${p.id}')">Desativar produto</button>` : ""}
+    </div>
+  `).join("");
+}
+
+function abrirReserva(id){
+  produtoAtual = listaProdutos.find(p => String(p.id) === String(id));
+  if(!produtoAtual) return;
+
+  document.getElementById("produtoEscolhido").textContent =
+    "Produto: " + produtoAtual.nome;
+
+  document.getElementById("areaReserva").classList.remove("hidden");
+  document.getElementById("areaReserva").scrollIntoView({behavior:"smooth"});
+}
+
+function fecharReserva(){
+  document.getElementById("areaReserva").classList.add("hidden");
+  produtoAtual = null;
+}
+
+async function reservar(){
+  if(!produtoAtual) return alert("Escolha um produto.");
+
+  const nome = document.getElementById("cliente").value.trim();
+  const whatsapp = document.getElementById("whatsapp").value.trim();
+
+  if(!nome || !whatsapp){
+    return alert("Informe seu nome e WhatsApp.");
+  }
+
+  if(Number(produtoAtual.estoque) <= 0){
+    return alert("Produto sem estoque disponível.");
+  }
+
+  const dados = {
+    produto_id: produtoAtual.id,
+    produto_nome: produtoAtual.nome,
+    cliente_nome: nome,
+    cliente_whatsapp: whatsapp,
+    tamanho: document.getElementById("tamanho").value.trim(),
+    data_retirada: document.getElementById("data").value || null,
+    horario_preferido: document.getElementById("horario").value || null,
+    observacao: document.getElementById("observacao").value.trim(),
+    status: "Pendente"
+  };
+
+  const {error} = await db.from("reservas").insert(dados);
+
+  if(error){
+    console.error(error);
+    return alert("Erro ao registrar reserva. Verifique as permissões do banco.");
+  }
+
+  alert("Reserva enviada com sucesso!");
+
+  ["cliente","whatsapp","tamanho","data","horario","observacao"].forEach(id=>{
+    document.getElementById(id).value = "";
+  });
+
+  fecharReserva();
+}
+  async function entrar(){
+  const email = document.getElementById("email").value.trim();
+  const senha = document.getElementById("senha").value;
+
+  if(!email || !senha) return alert("Informe e-mail e senha.");
+
+  const {data,error} = await db.auth.signInWithPassword({
+    email,
+    password:senha
+  });
+
+  if(error){
+    alert("Erro no login: " + error.message);
+    return;
+  }
+
+  const {data:admin,error:erroAdmin} = await db
+    .from("admins")
+    .select("user_id")
+    .eq("user_id",data.user.id)
+    .maybeSingle();
+
+  if(erroAdmin || !admin){
+    await db.auth.signOut();
+    alert("Usuário sem autorização administrativa.");
+    return;
+  }
+
+  administrador = true;
+  document.getElementById("loginArea").classList.add("hidden");
+  document.getElementById("painel").classList.remove("hidden");
+
+  renderizar();
+  carregarReservas();
+  alert("Login realizado com sucesso!");
+}
+
+async function sair(){
+  await db.auth.signOut();
+  administrador = false;
+  document.getElementById("painel").classList.add("hidden");
+  document.getElementById("loginArea").classList.remove("hidden");
+  renderizar();
+}
+
+async function cadastrarProduto(){
+  if(!administrador) return alert("Faça login primeiro.");
+
+  const nome = document.getElementById("nome").value.trim();
+  const categoria = document.getElementById("categoria").value;
+  const preco = Number(document.getElementById("preco").value);
+  const estoque = Number(document.getElementById("estoque").value);
+  const tamanhos = document.getElementById("tamanhos").value.trim();
+  const arquivo = document.getElementById("foto").files[0];
+
+  if(!nome || !Number.isFinite(preco) || preco < 0 ||
+     !Number.isInteger(estoque) || estoque < 0){
+    return alert("Preencha nome, preço e estoque corretamente.");
+  }
+
+  let foto_url = null;
+
+  if(arquivo){
+    const extensao = arquivo.name.split(".").pop().toLowerCase();
+    const nomeArquivo = crypto.randomUUID() + "." + extensao;
+
+    const {error:erroUpload} = await db.storage
+      .from("gm-produtos")
+      .upload(nomeArquivo,arquivo,{upsert:false});
+
+    if(erroUpload){
+      console.error(erroUpload);
+      return alert("Erro ao enviar foto: " + erroUpload.message);
+    }
+
+    const {data:urlData} = db.storage
+      .from("gm-produtos")
+      .getPublicUrl(nomeArquivo);
+
+    foto_url = urlData.publicUrl;
+  }
+
+  const {error} = await db.from("produtos").insert({
+    nome,
+    categoria,
+    preco,
+    estoque,
+    tamanhos,
+    foto_url,
+    ativo:true
+  });
+
+  if(error){
+    console.error(error);
+    return alert("Erro ao salvar produto: " + error.message);
+  }
+
+  alert("Produto cadastrado com sucesso!");
+
+  ["nome","preco","estoque","tamanhos","foto"].forEach(id=>{
+    document.getElementById(id).value = "";
+  });
+
+  await carregarProdutos();
+}
+
+async function desativarProduto(id){
+  if(!administrador) return;
+  if(!confirm("Deseja desativar este produto?")) return;
+
+  const {error} = await db.from("produtos")
+    .update({ativo:false})
+    .eq("id",id);
+
+  if(error){
+    alert("Erro ao desativar produto: " + error.message);
+    return;
+  }
+
+  alert("Produto desativado.");
+  carregarProdutos();
+}
+
+async function carregarReservas(){
+  if(!administrador) return;
+
+  const area = document.getElementById("reservas");
+  area.innerHTML = "Carregando reservas...";
+
+  const {data,error} = await db.from("reservas")
+    .select("*")
+    .order("criada_em",{ascending:false});
+
+  if(error){
+    area.innerHTML = "Erro ao carregar reservas.";
+    console.error(error);
+    return;
+  }
+
+  if(!data || !data.length){
+    area.innerHTML = "<p>Nenhuma reserva recebida.</p>";
+    return;
+  }
+
+  area.innerHTML = data.map(r => `
+    <div class="card">
+      <h3>${escapar(r.produto_nome)}</h3>
+      <p>Cliente: ${escapar(r.cliente_nome)}</p>
+      <p>WhatsApp: ${escapar(r.cliente_whatsapp)}</p>
+      <p>Tamanho: ${escapar(r.tamanho || "-")}</p>
+      <p>Retirada: ${escapar(r.data_retirada || "-")}</p>
+      <p>Horário: ${escapar(r.horario_preferido || "-")}</p>
+      <p>Observação: ${escapar(r.observacao || "-")}</p>
+      <p>Status: <strong>${escapar(r.status)}</strong></p>
+      <select id="status_${r.id}">
+        <option value="Pendente">Pendente</option>
+        <option value="Confirmada">Confirmada</option>
+        <option value="Concluída">Concluída</option>
+        <option value="Cancelada">Cancelada</option>
+      </select>
+      <button onclick="atualizarReserva('${r.id}')">Atualizar status</button>
+    </div>
+  `).join("");
+
+  data.forEach(r=>{
+    document.getElementById("status_"+r.id).value = r.status || "Pendente";
+  });
+}
+
+async function atualizarReserva(id){
+  if(!administrador) return;
+
+  const status = document.getElementById("status_"+id).value;
+
+  const {error} = await db.from("reservas")
+    .update({status})
+    .eq("id",id);
+
+  if(error){
+    alert("Erro ao atualizar reserva: " + error.message);
+    return;
+  }
+
+  alert("Status atualizado!");
+  carregarReservas();
+}
+
+db.auth.onAuthStateChange((evento,sessao)=>{
+  if(evento === "SIGNED_OUT"){
+    administrador = false;
+    document.getElementById("painel").classList.add("hidden");
+    document.getElementById("loginArea").classList.remove("hidden");
+  }
+});
+
+carregarProdutos();
+</script>
+</body>
+</html>
